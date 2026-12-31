@@ -13,7 +13,7 @@ with codecs.open(os.path.join(setup_path, 'README.md'), encoding='utf-8-sig') as
 
 setup(
     name="shsv",
-    version="0.1.0",
+    version="2.0.0",
     description="Offline Handwritten Signature Verification Using a Stream-Based Approach",
     long_description=README,
     long_description_content_type='text/markdown',

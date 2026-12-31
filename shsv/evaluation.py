@@ -74,7 +74,7 @@ def fusion_function(
    Parameters:
    ----------
    file_path : str
-       Path to the input csv file containing batch predictions from models.py.
+       Path to the input csv file containing batch predictions from model.py.
    
    n_ref : int
        The number of reference signatures.
@@ -85,8 +85,8 @@ def fusion_function(
    fusions : List[str]
        List of fusion functions to apply (e.g., 'max', 'mean'). Defaults to ['max'].
      
-   df_window : pd.Dataframe, optional
-       Window of data when evaluting a stream.
+   df_window : pd.DataFrame, optional
+       Window of data when evaluating a stream.
 
    Returns:
    -------
@@ -138,12 +138,12 @@ def compute_batch_metrics(
                         threshold_type: str,
                         fusions : List[str]) -> pd.Series:
     """
-       Computes the Equal Error Rate (EER) on batch predictions file from models.py.
+       Computes the Equal Error Rate (EER) on batch predictions file from model.py.
 
     Parameters:
     ----------
     file_path : str
-        Path to the input csv file containing batch predictions from models.py.
+        Path to the input csv file containing batch predictions from model.py.
     
     n_ref : int
         The number of reference signatures.
@@ -220,12 +220,12 @@ def compute_stream_metrics(file_path: str,
                         window_step: int) -> pd.Series:
                             
     """
-       Computes the Equal Error Rate (EER) on stream predictions file from models.py.
+       Computes the Equal Error Rate (EER) on stream predictions file from model.py.
 
     Parameters:
     ----------
     file_path : str
-        Path to the input csv file containing stream predictions from models.py.
+        Path to the input csv file containing stream predictions from model.py.
     
     n_ref : int
         The number of reference signatures.
@@ -515,27 +515,27 @@ if __name__ == '__main__':
     
     def common_args(p):
 
-        p.add_argument('--f-input-path', type=str, required=True, help='Directory path with prediction CSV files.')
-        p.add_argument('--f-output-path', type=str, required=True, help='Directory path where a evalution CSV file will be created') 
-        p.add_argument('--pos-label', default=1, help=' The label of the positive class (i.e., the class for which we are interested in calculating the EER). Default is 1.') 
-        p.add_argument('--forgery',  nargs='+', required=True, help='List of forgery types. Should be "random" or "skilled" or both. Ex: --forgery random skilled')
-        p.add_argument('--thr-type',  nargs='+', required=True, help='List of threshold types. Should be "user" or "global" or both. Ex: --thr-type user global')
-        p.add_argument('--fusions',  nargs='+', default=['max'], help='List of fusion functions to apply (e.g., "max", "mean"). Defaults to ["max"].')
+        p.add_argument('--f-input-path', type=str, required=True, help='Path to the folder containing the prediction CSV files.')
+        p.add_argument('--f-output-path', type=str, required=True, help='Path to the folder where the evaluation CSV file will be saved.') 
+        p.add_argument('--pos-label', default=1, help='The label of the positive class (i.e., the class for which we are interested in calculating the EER). Default is 1.') 
+        p.add_argument('--forgery',  nargs='+', required=True, help='List of forgery types. Should be "random", "skilled" or both. Ex: --forgery random skilled')
+        p.add_argument('--thr-type',  nargs='+', required=True, help='List of threshold types. Should be "user", "global" or both. Ex: --thr-type user global')
+        p.add_argument('--fusions',  nargs='+', default=['max'], help='List of fusion functions to apply (e.g., "max", "mean"). Default is max.')
        
     main_parser = argparse.ArgumentParser()
     
     subparsers = main_parser.add_subparsers(dest='type')
     
     # Stream evaluation parameters
-    stream = subparsers.add_parser('stream', help='Prequential metrics evaluation')
-    stream.add_argument('--window-size', type=int, required=True, help='Number of the last query sig. used for computing metrics.') 
-    stream.add_argument('--window-step', type=int, required=True, help='Sliding window step in terms of number of query sig. Ex: if 10, metric will be compute every new 10 query signatures.')  
+    stream = subparsers.add_parser('stream', help='Compute metrics on stream (prequential) predictions')
+    stream.add_argument('--window-size', type=int, required=True, help='Number of most recent query signatures used to compute the metrics.') 
+    stream.add_argument('--window-step', type=int, required=True, help='Sliding window step, in number of query signatures. Ex: if 10, the metrics are computed every 10 new query signatures.')  
     common_args(stream)
     stream.set_defaults(func=main_stream)
     
     # Batch evaluation parameters
-    batch = subparsers.add_parser('batch', help='Batch metrics evaluation')
-    batch.add_argument('--n-ref',  nargs='+', required=True, help='List of reference signatures. Ex: --n-ref 1 2 12.')
+    batch = subparsers.add_parser('batch', help='Compute metrics on batch predictions')
+    batch.add_argument('--n-ref',  nargs='+', required=True, help='List with the number of reference signatures to evaluate. Ex: --n-ref 1 2 12.')
     common_args(batch)
     batch.set_defaults(func=main_batch)
    

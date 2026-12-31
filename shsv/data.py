@@ -22,10 +22,10 @@ class DissimilarityData:
     def __init__(self):
         self.data = []      # dissimilarity data
         self.target = []    # positive (1) or negative (0)
-        self.ref_idxs = []  # indices (from orignal data) used for "reference" signature
-        self.q_idxs = []    # indices (from orignal data) used for "query" signature
-        self.ref_users = [] # user_id (from orignal data) used for "reference" signature
-        self.q_users = []   # user_id (from orignal data) used for "query" signature 
+        self.ref_idxs = []  # indices (from original data) used for "reference" signature
+        self.q_idxs = []    # indices (from original data) used for "query" signature
+        self.ref_users = [] # user_id (from original data) used for "reference" signature
+        self.q_users = []   # user_id (from original data) used for "query" signature 
         self.q_type = []    # QueryType
 
     def get_data(self,return_indices=True):
@@ -198,10 +198,10 @@ def generate_stream_from_batch(
        If provided, this should be a tuple containing:
        - data (np.ndarray): The features array.
        - target (np.ndarray): The target labels corresponding to the data.
-       - ref_idxs (np.ndarray): Indices (from orignal data) used for "reference" signature
-       - q_idxs (np.ndarray): Indices (from orignal data) used for "query" signature
-       - ref_users (np.ndarray): User identifiers ("user_id" from orignal data) used for "reference" signatures.
-       - q_users (np.ndarray): User identifiers ("user_id" from orignal data) used for "query" signatures.
+       - ref_idxs (np.ndarray): Indices (from original data) used for "reference" signature
+       - q_idxs (np.ndarray): Indices (from original data) used for "query" signature
+       - ref_users (np.ndarray): User identifiers ("user_id" from original data) used for "reference" signatures.
+       - q_users (np.ndarray): User identifiers ("user_id" from original data) used for "query" signatures.
        - q_type (np.ndarray): The type of query (e.g., genuine, random, skilled).
    
    n_ref : int
@@ -400,10 +400,10 @@ def generate_diss_training_data(input_data: Tuple[np.ndarray, np.ndarray, np.nda
     if return_indices is True
     Tuple (dissimilarity_data, 
            target, 
-           ref_idxs, #indices (from orignal data) used for "reference" signature
-           q_idxs,  #indices (from orignal data) used for "query" signature
-           ref_users, #user_id (from orignal data) used for "reference" signature
-           q_users  #user_id (from orignal data) used for "query" signature 
+           ref_idxs, #indices (from original data) used for "reference" signature
+           q_idxs,  #indices (from original data) used for "query" signature
+           ref_users, #user_id (from original data) used for "reference" signature
+           q_users  #user_id (from original data) used for "query" signature 
            ) 
 
     Note
@@ -466,7 +466,7 @@ def generate_diss_training_data(input_data: Tuple[np.ndarray, np.ndarray, np.nda
             
             f_rf = features[rf_idxs]
             
-            between_diff, mesh_gen_idxs, mes_rf_idxs = _compute_dissimilarity(f_gen, 
+            between_diff, mesh_gen_idxs, mesh_rf_idxs = _compute_dissimilarity(f_gen, 
                                                                      f_rf, 
                                                                      gen_idxs, 
                                                                      rf_idxs)
@@ -474,9 +474,9 @@ def generate_diss_training_data(input_data: Tuple[np.ndarray, np.ndarray, np.nda
             diss.add_data(between_diff[0:n_neg], 
                           [0] *  n_neg, 
                           mesh_gen_idxs.ravel()[0:n_neg], 
-                          mes_rf_idxs.ravel()[0:n_neg], 
+                          mesh_rf_idxs.ravel()[0:n_neg], 
                           [user_id]* n_neg, 
-                          y[mes_rf_idxs.ravel()[0:n_neg]], 
+                          y[mesh_rf_idxs.ravel()[0:n_neg]], 
                           [QueryType.RANDOM_FORGERY.value] * n_neg)
             
 
@@ -514,10 +514,10 @@ def generate_diss_test_data(input_data: Tuple[np.ndarray, np.ndarray, np.ndarray
     n_ref: int, optional
         Number of reference signatures (genuine), by default 1.
     n_query : int, optional
-        Number of genuine, random forgery and skilled forgery singatures, by default 1.
+        Number of genuine, random forgery and skilled forgery signatures, by default 1.
  
     include_skilled_forgery : bool, optional
-        If enabled, negative samples will also include skilled forgery singatures, 
+        If enabled, negative samples will also include skilled forgery signatures, 
         by default False.        
     return_indices : bool, optional
         If enabled, the indices of selected signatures are also returned,
@@ -530,10 +530,10 @@ def generate_diss_test_data(input_data: Tuple[np.ndarray, np.ndarray, np.ndarray
     if return_indices is True
     Tuple (dissimilarity_data, 
            target, 
-           ref_idxs, #indices (from orignal data) used for "reference" signature
-           q_idxs,  #indices (from orignal data) used for "query" signature
-           ref_users, #user_id (from orignal data) used for "reference" signature
-           q_users  #user_id (from orignal data) used for "query" signature 
+           ref_idxs, #indices (from original data) used for "reference" signature
+           q_idxs,  #indices (from original data) used for "query" signature
+           ref_users, #user_id (from original data) used for "reference" signature
+           q_users  #user_id (from original data) used for "query" signature 
            q_type # (1) if genuine, (2) if random forgery, or (3) if skilled forgery
            ) 
 
@@ -654,14 +654,14 @@ def filter_users(data: Tuple[np.ndarray, np.ndarray, np.ndarray],
     filtered_data = data
     if select_users is not None: 
         if select_users[0] > select_users[1]:
-            raise ValueError("select_users: interval should start with samaller number")
+            raise ValueError("select_users: interval should start with smaller number")
         
         select = np.isin(data[user_idx], range(*select_users))
         filtered_data = tuple(d[select] for d in data)
         
     if remove_users is not None:
         if remove_users[0] > remove_users[1]:
-            raise ValueError("remove_users: interval should start with samlaler number")
+            raise ValueError("remove_users: interval should start with smaller number")
         
         remove = ~np.isin(filtered_data[user_idx], range(*remove_users))
         filtered_data = tuple(d[remove] for d in filtered_data)
@@ -852,26 +852,26 @@ if __name__ == '__main__':
     main_parser = argparse.ArgumentParser()
     
     def common_args(p):
-        p.add_argument('--n-data',  type=_check_min_value(1), default=1, required=True, help='Number of datasets')
+        p.add_argument('--n-data',  type=_check_min_value(1), default=1, required=True, help='Number of datasets to generate')
         p.add_argument('--input-data', type=str, required=True, help='Path to the NPZ file containing the extracted features dataset.')
-        p.add_argument('--f-output-path', type=str, required=True, help='Path to where a folder will be created with data files') 
-        p.add_argument('--include-users',  type=_check_min_value(0), nargs=2, help='If only a specific range of users should be considered to create the data. Example: --include-users 0 300. This is equal to [0,300)')
-        p.add_argument('--exclude-users',  type=_check_min_value(0), nargs=2, help='If a specific range of users should be disconsidered to create the data. Example: --exclude-users 5000 7000. This is equal to [5001,7000)')    
+        p.add_argument('--f-output-path', type=str, required=True, help='Path to the folder where the data files (.npz) will be saved. It is created if it does not exist.') 
+        p.add_argument('--include-users',  type=_check_min_value(0), nargs=2, help='Range of users to include, as a half-open interval. Ex: --include-users 0 300 is equal to [0,300). If not given, all users are included.')
+        p.add_argument('--exclude-users',  type=_check_min_value(0), nargs=2, help='Range of users to exclude, as a half-open interval. Ex: --exclude-users 5000 7000 is equal to [5000,7000).')    
         
     subparsers = main_parser.add_subparsers(dest='data_type')
     
     # training data parameters
-    training_data = subparsers.add_parser('training_generation', help='Training data type parameters')
-    training_data.add_argument('--n-gen', type=_check_min_value(2), default=2, help='Number of genuine signatures (min=2)')
-    training_data.add_argument('--ir', type=_check_min_value(1), default=1, help='Imbalance ratio. A higher value means more negative instances for each positive class. For example, ir=1 indicates 1 negative instance for each positive class, ir=2 indicates 2 negatives for each positive, and so on.')
+    training_data = subparsers.add_parser('training_generation', help='Generate dissimilarity training data')
+    training_data.add_argument('--n-gen', type=_check_min_value(2), default=2, help='Number of genuine signatures per user (minimum 2). Default is 2.')
+    training_data.add_argument('--ir', type=_check_min_value(1), default=1, help='Imbalance ratio: number of negative samples for each positive sample. Ex: 1 generates 1 negative for each positive, 2 generates 2 negatives for each positive, and so on. Default is 1.')
     common_args(training_data)
     training_data.set_defaults(func=create_diss_training_data)
     
     # test data parameters
-    test_data = subparsers.add_parser('test_generation', help='Test data type parameters')
-    test_data.add_argument('--n-ref', type=_check_min_value(1), default=1, help='Number of reference signatures')
-    test_data.add_argument('--no-sk-query', action='store_false', dest='sk_query', help='Disable creation of query signatures for skilled forgery')
-    test_data.add_argument('--n-query', type=_check_min_value(1), default=1, help='Number of query signatures. For example: if 10, then 10 genuine, 10 random forgery and 10 skilled forgeries, will be created.')
+    test_data = subparsers.add_parser('test_generation', help='Generate dissimilarity test data')
+    test_data.add_argument('--n-ref', type=_check_min_value(1), default=1, help='Number of reference signatures per user. Default is 1.')
+    test_data.add_argument('--no-sk-query', action='store_false', dest='sk_query', help='Do not include skilled forgeries in the query signatures')
+    test_data.add_argument('--n-query', type=_check_min_value(1), default=1, help='Number of query signatures of each type per user. Ex: 10 selects 10 genuine signatures, 10 random forgeries and 10 skilled forgeries. Default is 1.')
     common_args(test_data)
     test_data.set_defaults(func=create_diss_test_data)
     

@@ -31,7 +31,7 @@ def batch_eval():
         run_script('shsv.evaluation', parameters)
     print("-----------------------------------")               
     
-def stream_sgdps_eval():
+def stream_sgpds_eval():
     home_dir = os.path.expanduser('~')
     print("--- GPDS-S STREAM EVALUATION ---")
        
@@ -71,6 +71,6 @@ def stream_cedar_mcyt_eval():
     
 if __name__ == '__main__':
     batch_eval()
-    stream_sgdps_eval()
+    stream_sgpds_eval()
     stream_cedar_mcyt_eval()
     

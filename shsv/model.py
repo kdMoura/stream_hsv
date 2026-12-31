@@ -5,10 +5,11 @@ Model learning and testing.
 """
 import argparse
 import json
+import math
 import os 
 import pickle
 from tqdm import tqdm
-from typing import List, Tuple, Union
+from typing import Any, List, Tuple, Union
 import sys
 import warnings
 
@@ -19,6 +20,7 @@ from sklearn.linear_model import SGDClassifier
 from sklearn.svm import SVC
 
 from shsv.data import get_stream_data, load_diss_data
+from shsv.util import Dummy, check_query_strategy_params, load_class
 
 warnings.filterwarnings("ignore", category=ConvergenceWarning, module='sklearn.linear_model')
 
@@ -127,7 +129,6 @@ def batch_test(args):
         o_label = []
                
         for bi in range(0,test_x.shape[0], batch):
-            #print(bi)
             ts_x = test_x[bi:bi+batch]
             ts_y = test_y[bi:bi+batch]
             
@@ -195,47 +196,75 @@ def _test_chunk( model: Union[SGDClassifier, SVC], test_x: np.ndarray) -> Tuple[
         
     return y_preds, y_dfunctions
 
-def _train_chunk(rng: np.random.RandomState, 
-                model: Union[SGDClassifier, SVC], 
-                model_choice: str, 
-                x_values: np.ndarray, 
-                y_values: np.ndarray, 
-                tr_classes: np.ndarray) -> Union[SGDClassifier, SVC]:
+def _train_chunk(
+    rng: np.random.RandomState,
+    model: Union[SGDClassifier, SVC],
+    model_choice: str,
+    x_values: np.ndarray,
+    y_values: np.ndarray,
+    tr_classes: np.ndarray,
+    sig_ids: np.ndarray,
+    chunk_size: int,
+    labeling_budget: float,
+    query_strategy: Any,
+) -> Union[SGDClassifier, SVC]:
     """
-    Train a chunk from the stream using the provided model.
+    Train a chunk using active learning with a labeling budget.
 
     Parameters:
     -----------
-        rng (np.random.Generator): 
-            A random number generator for shuffling data.
-        model (Union[SGDClassifier, SVC]): 
-            The model used for training.
-        model_choice (str): 
-            The type of model being used ('sgd' or 'svm').
-        x_values (np.ndarray): 
-            The input features for training, shape (n_samples, n_features).
-        y_values (np.ndarray): 
-            The target labels for training, shape (n_samples,).
-        tr_classes (np.ndarray): 
-            The unique classes for training.
+        rng: np.random.RandomState
+            Random number generator for reproducibility.
+        model: Union[SGDClassifier, SVC]
+            The machine learning model used for training.
+        model_choice: str
+            The type of model ('sgd' or 'svm').
+        x_values: np.ndarray
+            The input features for training.
+        y_values: np.ndarray
+            The target labels for training.
+        tr_classes: np.ndarray
+            Unique classes for training.
+        sig_ids: np.ndarray
+            The id of the claimed signature of each sample in x_values.
+        chunk_size: int
+            The number of signatures (genuine and random forgeries) in the chunk.
+        labeling_budget: float
+            The proportion of signatures to query for labeling (0 < labeling_budget <= 1).
+        query_strategy: Any
+            Instance of a query strategy (see shsv.util). If Dummy, the model is not updated.
 
     Returns:
     --------
         Union[SGDClassifier, SVC]: The updated model.
     """
-    if len(x_values) == 1: # Treat shape
-        x_values = x_values[0].reshape(1,-1)
+    if model_choice != 'sgd' or isinstance(query_strategy, Dummy):
+        return model
+    
+    if len(x_values) == 1:
+        x_values = x_values[0].reshape(1, -1)
         y_values = np.atleast_1d(y_values[0])
-       
-    if model_choice == 'sgd': 
-        model.partial_fit(x_values, y_values, classes=tr_classes)
+    
+    # Determine the number of signatures to query
+    n_queries = math.ceil(chunk_size * labeling_budget)
+    
+    if labeling_budget != 1.0 and n_queries < chunk_size:
+        # Query signatures to label
+        queried_indices = query_strategy.query(x_values, model, sig_ids, batch_size=n_queries)
+    
+        # Oracle labeling for queried signatures
+        y_values = y_values[queried_indices]
+        x_values = x_values[queried_indices]
 
-        indices = np.arange(len(x_values))
-        partial_itr = 100 #repeat 100 times for better results. By default it does one iteration
-        for i in range(partial_itr-1):
-            rng.shuffle(indices)
-            model.partial_fit(x_values[indices], y_values[indices], classes=tr_classes)
-        
+    # Train the model
+    model.partial_fit(x_values, y_values, classes=tr_classes)
+    
+    indices = np.arange(len(x_values))
+    partial_itr = 100 # Repeat 100 times for better results. By default, partial_fit does one iteration
+    for _ in range(partial_itr - 1):
+        rng.shuffle(indices)
+        model.partial_fit(x_values[indices], y_values[indices], classes=tr_classes)
+
     return model
 
 def _store_predictions( existing_df: pd.DataFrame, 
@@ -292,91 +321,100 @@ def _store_predictions( existing_df: pd.DataFrame,
         "stream_name": test_filename_list,
         "n_ref":   len(y_pred)*[n_ref]
     })
-        
     if existing_df.empty:
         return new_df
   
     return pd.concat([existing_df, new_df], ignore_index=True)
     
-  
-
 def prequential(args):
-
     print("--- PREQUENTIAL (TEST-THEN-TRAIN) ---")
     print(args)
     print('---------------')
-    
 
     rng = np.random.RandomState(args.seed)
-    
+
     n_ref = args.n_ref
     f_number = args.file_number
     output_pred_path = args.f_output_path
     f_test_path = args.f_test_path
     stream_order = args.stream_order
-    chunk_size = args.chunk_size # Total number of sig used for training (only G and RF)
+    chunk_size = args.chunk_size # Total number of signatures used for training (only G and RF)
+    labeling_budget = args.labeling_budget
+    query_strategy_class = load_class(args.query_strategy)    
+    query_strategy_params = check_query_strategy_params(args.query_strategy_params)
+
+    query_strategy = query_strategy_class(**query_strategy_params)
     
-    chunk_size = chunk_size + (chunk_size // 2) # Add skilled forgery for testing. It considers the stream is a sequence of G, RF, SK, G, RF, SK.. so forth. 
-    diss_chunk = chunk_size * n_ref
-    
-    
+    ch_size_with_sk = chunk_size + (chunk_size // 2) # Add skilled forgeries for testing. It considers the stream is a sequence of G, RF, SK, G, RF, SK, and so forth.
+    diss_chunk = ch_size_with_sk * n_ref
+
     # Load model
     files = os.listdir(args.f_model_path)
     file_path = [f for f in files if f.endswith('.pkl') and f.count(f"_tr__n{f_number}_")][0]
-    
+
     if len(file_path) == 0:
         raise ValueError(f"No model found with file number {f_number} in {args.f_model_path}!")
     model_path = os.path.join(args.f_model_path, file_path)
     model = None
     with open(model_path, 'rb') as f:
         model = pickle.load(f)
-    
-    model_choice = 'svm' if type(model).__name__ == 'SVC' else 'sgd' 
+
+    model_choice = 'svm' if type(model).__name__ == 'SVC' else 'sgd'
     print(f'Model loaded: name: {model_choice}, file: {file_path}')
-    
+
     # Create prediction output file
     df_predictions = pd.DataFrame(columns=["pred", "proba_class0", "proba_class1", "label", "ref_idxs", "q_idxs", 
                            "ref_users", "q_users", "q_type", "stream_name", "n_ref"])
-    
+
     if not os.path.exists(output_pred_path):
-            print(f"Creating predictions output folder: {output_pred_path}")
-            os.makedirs(output_pred_path)
-            
-    model_name = os.path.basename(model_path).replace(".pkl","")
-    
-    csv_name = f'pred#prequential_r{n_ref}_ch{args.chunk_size}#{model_name}.csv'
+        print(f"Creating predictions output folder: {output_pred_path}")
+        os.makedirs(output_pred_path)
+
+    model_name = os.path.basename(model_path).replace(".pkl", "")
+
+    csv_name = f'pred#prequential_r{n_ref}_ch{args.chunk_size}_lb{labeling_budget}#{model_name}.csv'
     csv_file_path = os.path.join(output_pred_path, csv_name)
-    
+
     if os.path.exists(csv_file_path):
         os.remove(csv_file_path)
         print(f"Prediction file '{csv_file_path}' existed and has been deleted.")
-        
+
     # Load stream
     print('Loading stream...')
     (tr_x, tr_y, *tr_ds), data_sources, stream_index = get_stream_data(rng, f_test_path, f_number, n_ref, stream_order)
+
+    # Create a single id for each claimed signature image
+    _, q_idxs, ref_users, q_users, _ = tr_ds
+    _, tr_sig_ids = np.unique(np.column_stack((q_users, ref_users, q_idxs, data_sources)),
+                              axis=0, 
+                              return_inverse=True)
+    
     stream_data_sources = np.unique(data_sources).tolist()
     print(f'Stream data source(s): {stream_data_sources}')
-    
+
     # Create prediction information file (json)
     print('Creating information json file..')
-    config_file_data = {'eval_type':'prequential', 
+    config_file_data = {'eval_type': 'prequential', 
                         'n_ref': n_ref, 
                         'model': model_name.replace("model_", "").split("_")[0],
                         'model_info': model_name.replace("model_", ""),
                         'model_settings': repr(model),
                         'data_sources': ','.join(stream_data_sources),
                         'arg_chunk_size': args.chunk_size,
-                        'chunk_size': chunk_size,
+                        'chunk_size': ch_size_with_sk,
                         'diss_chunk': diss_chunk,
-                        'stream_order':stream_order
+                        'stream_order': stream_order,
+                        'labeling_budget': labeling_budget,
+                        'query_strategy_class': args.query_strategy,
+                        'query_strategy_params': args.query_strategy_params
                         }
-    
-    json_file_path = csv_file_path.replace(".csv",".json")
+
+    json_file_path = csv_file_path.replace(".csv", ".json")
     with open(json_file_path, 'w') as json_file:
         json.dump(config_file_data, json_file)
-    
+
     tr_classes = np.unique(tr_y)
-    
+
     print('Starting prequential evaluation..')
     
     for samples_counter in tqdm(range(0, len(stream_index), diss_chunk), desc="Processing", file=sys.stdout):
@@ -396,47 +434,63 @@ def prequential(args):
         ch_without_sk = np.where(tr_ds[-1][chunk] != 3)[0]
         x_values = tr_x[chunk][ch_without_sk] 
         y_values = tr_y[chunk][ch_without_sk]
+        sig_ids  = tr_sig_ids[chunk][ch_without_sk]
         
         # Update model
-        model = _train_chunk(rng, model, model_choice, x_values, y_values, tr_classes)
+        model = _train_chunk(rng, 
+                             model, 
+                             model_choice, 
+                             x_values, 
+                             y_values, 
+                             tr_classes, 
+                             sig_ids,
+                             chunk_size,
+                             labeling_budget,
+                             query_strategy)
     
-    # Save predictions        
+    # Save predictions  
     df_predictions.to_csv(csv_file_path, sep='\t', index=False)
-
 
 if __name__ == '__main__': 
     
-    main_parser = argparse.ArgumentParser()
+    main_parser = argparse.ArgumentParser(description='Model learning and testing.')
     
-    subparsers = main_parser.add_subparsers(dest='type')
+    subparsers = main_parser.add_subparsers(dest='type', required=True)
     
     # Batch training parameters
-    batch_train_args = subparsers.add_parser('batch_train', help='batch training type parameters')
-    batch_train_args.add_argument('--file-number',  type=int, help='File number to process')
-    batch_train_args.add_argument('--f-train-path',  type=str, required=True, help='Folder path containing npz training files')
-    batch_train_args.add_argument('--model',  type=str, choices=MODEL_CHOICES, default='sgd', required=True, help='sgd: Stochastic Gradient Descent, svm: Support Vector Machine')
-    batch_train_args.add_argument('--f-output-path',  type=str,  required=True, help='Absolute path to a folder')
-    batch_train_args.add_argument('--seed',  type=int,  default=42, help='Seed for reproducibility')
+    batch_train_args = subparsers.add_parser('batch_train', help='Train models in batch mode')
+    batch_train_args.add_argument('--file-number',  type=int, help='Number of the training file to process. If not given, all files in the folder are processed.')
+    batch_train_args.add_argument('--f-train-path',  type=str, required=True, help='Path to the folder containing the .npz dissimilarity training files')
+    batch_train_args.add_argument('--model',  type=str, choices=MODEL_CHOICES, required=True, help='sgd: Stochastic Gradient Descent, svm: Support Vector Machine')
+    batch_train_args.add_argument('--f-output-path',  type=str,  required=True, help='Path to the folder where the trained models (.pkl) will be saved')
+    batch_train_args.add_argument('--seed',  type=int,  default=42, help='Seed for reproducibility. Default is 42.')
     batch_train_args.set_defaults(func=batch_training)
     
     # Batch test parameters
-    batch_test_args = subparsers.add_parser('batch_test', help='batch test parameters')
-    batch_test_args.add_argument('--f-test-path',  type=str, required=True, help='Folder path containing npz test files')
-    batch_test_args.add_argument('--f-model-path',  type=str, required=True, help='Folder path containing .pkl model files')
-    batch_test_args.add_argument('--f-output-path',  type=str, required=True, help='Folder path to write the output predictions')
+    batch_test_args = subparsers.add_parser('batch_test', help='Test models in batch mode')
+    batch_test_args.add_argument('--f-test-path',  type=str, required=True, help='Path to the folder containing the .npz dissimilarity test files')
+    batch_test_args.add_argument('--f-model-path',  type=str, required=True, help='Path to the folder containing the trained models (.pkl)')
+    batch_test_args.add_argument('--f-output-path',  type=str, required=True, help='Path to the folder where the predictions (.csv) will be saved')
     batch_test_args.set_defaults(func=batch_test)
     
     # Prequential parameters
-    prequential_args = subparsers.add_parser('prequential', help='prequential evaluation')
-    prequential_args.add_argument('--file-number',  type=int, default=1, required=True, help='File number to process')
-    prequential_args.add_argument('--n-ref',  type=int, default=1, required=True, help='Number of reference samples')
-    prequential_args.add_argument('--f-model-path',  type=str,  required=True, help='Absolute path to a folder containing .pkl models')
-    prequential_args.add_argument('--f-output-path',  type=str,  required=True, help='Absolute path to a folder')
-    prequential_args.add_argument('--chunk-size',  type=int,  required=True, help='The training chunk size contains the number of signatures (genuine and random forgeries) the system should wait for before updating the model. ')
-
-    prequential_args.add_argument('--seed',  type=int,  default=42, help='Seed for reproducibility')
-    prequential_args.add_argument('--f-test-path',  nargs='+', required=True, help='List of folders path containing npz batch test files')
-    prequential_args.add_argument('--stream-order', choices=['sequential', 'random'], default='sequential', help="Mode of operation (sequential or random)")
+    prequential_args = subparsers.add_parser('prequential', help='Test and update a model on a stream of signatures (test-then-train)')
+    prequential_args.add_argument('--file-number',  type=int, required=True, help='Number of the model and test files to process')
+    prequential_args.add_argument('--n-ref',  type=int, required=True, help='Number of reference signatures per user')
+    prequential_args.add_argument('--f-model-path',  type=str,  required=True, help='Path to the folder containing the trained models (.pkl)')
+    prequential_args.add_argument('--f-output-path',  type=str,  required=True, help='Path to the folder where the predictions (.csv) and the run information (.json) will be saved')
+    prequential_args.add_argument('--chunk-size',  type=int,  required=True, help='Number of signatures (genuine and random forgeries) the system waits for before updating the model')
+    prequential_args.add_argument('--seed',  type=int,  default=42, help='Seed for reproducibility (stream order and model update). Default is 42.')
+    prequential_args.add_argument('--f-test-path',  nargs='+', required=True, help='One or more paths to folders containing .npz dissimilarity test files. If more than one, the datasets are combined in the same stream.')
+    prequential_args.add_argument('--stream-order', choices=['sequential', 'random'], default='sequential', help='Order of the signatures in the stream. Default is sequential.')
+    prequential_args.add_argument('--labeling-budget', type=float, default=1.0, help='Proportion of the signatures of each chunk to be labeled and used to update the model (0 < labeling budget <= 1). Default is 1.0 (fully labeled).')
+    prequential_args.add_argument('--query-strategy', type=str, default='shsv.util.RandomShsvN', 
+                                  help='Full import path of the query strategy class used to select the signatures to be labeled when the labeling budget is lower than 1: '
+                                       'shsv.util.RandomShsvN (random sampling), shsv.util.DistanceBasedSamplingN (hyperplane distance) or shsv.util.KdnSamplingN (k-Disagreeing Neighbors). '
+                                       'Use shsv.util.Dummy to never update the model (static baseline). Default is shsv.util.RandomShsvN.')
+    prequential_args.add_argument('--query-strategy-params', type=str, nargs='*', 
+                                  help='Parameters of the query strategy class in key=value format. '
+                                       'Ex: --query-strategy-params data_path=/path/to/training_file.npz k=7 (KdnSamplingN)')
     prequential_args.set_defaults(func=prequential)
     
     args = main_parser.parse_args()
